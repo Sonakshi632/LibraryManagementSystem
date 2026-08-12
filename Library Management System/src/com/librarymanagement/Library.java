@@ -7,10 +7,15 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 
+
 public class Library {
     
     // Book Management Methods
     public void addBook(Book book) {
+        if (book.getQuantity() <= 0) {
+    System.out.println("Quantity must be greater than 0.");
+    return;
+}
         String query = "INSERT INTO books (title, author, isbn, genre, quantity) VALUES (?, ?, ?, ?, ?)";
         try (Connection connection = DBHelper.getConnection();
              PreparedStatement statement = connection.prepareStatement(query)) {
@@ -22,8 +27,12 @@ public class Library {
             statement.executeUpdate();
             System.out.println("\nBook added: " + book.getTitle());
         } catch (SQLException e) {
-            e.printStackTrace();
-        }
+    if (e.getMessage().contains("Duplicate entry")) {
+        System.out.println("A book with this ISBN already exists.");
+    } else {
+        System.out.println("Error adding book: " + e.getMessage());
+    }
+}
     }
 
     public void updateBook(int id, String title, String author, String genre, int quantity) {
@@ -236,36 +245,84 @@ public class Library {
 
     // Method to return a book
     public void returnBook(int borrowerId, int bookId) {
-        Borrower borrower = findBorrowerById(borrowerId);
-        Book book = findBookById(bookId);
+    Borrower borrower = findBorrowerById(borrowerId);
+    Book book = findBookById(bookId);
 
-        if (borrower != null && book != null) {
-            // Fetch the correct borrowedBookId from the database
-            int borrowedBookId = getBorrowedBookId(borrowerId, bookId);
+    if (borrower != null && book != null) {
+        // Fetch the correct borrowedBookId from the database
+        int borrowedBookId = getBorrowedBookId(borrowerId, bookId);
 
-            if (borrowedBookId > 0) {
-                // Use the borrowedBookId to remove the borrowed book record from the database
-                boolean removed = BorrowedBook.returnBook(borrowedBookId);
+        if (borrowedBookId > 0) {
 
-                if (removed) {
-                    // Increase the quantity of the book
-                    book.setQuantity(book.getQuantity() + 1);
+            // Get the due date before removing the borrowing record
+            LocalDate dueDate = getDueDate(borrowerId, bookId);
+            LocalDate returnDate = LocalDate.now();
 
-                    // Update the book quantity in the database
-                    updateBookQuantity(book);
-
-                    System.out.println(borrower.getName() + " returned " + book.getTitle() + " book.");
-                } else {
-                    System.out.println("\nFailed to return the book. It may not be recorded as borrowed.");
-                }
-            } else {
-                System.out.println("\nNo matching borrowed book record found.");
+            // Calculate late fine
+            long lateDays = 0;
+            if (dueDate != null && returnDate.isAfter(dueDate)) {
+                lateDays = java.time.temporal.ChronoUnit.DAYS.between(dueDate, returnDate);
             }
+
+            int fine = (int) lateDays * 5;
+
+            // Remove the borrowed book record
+            boolean removed = BorrowedBook.returnBook(borrowedBookId);
+
+            if (removed) {
+                // Increase the quantity of the book
+                book.setQuantity(book.getQuantity() + 1);
+
+                // Update the book quantity in the database
+                updateBookQuantity(book);
+
+                System.out.println(
+                    borrower.getName() + " returned " + book.getTitle() + " book."
+                );
+
+                if (fine > 0) {
+                    System.out.println("Late by " + lateDays + " day(s).");
+                    System.out.println("Fine: ₹" + fine);
+                } else {
+                    System.out.println("No late fine.");
+                }
+
+            } else {
+                System.out.println(
+                    "\nFailed to return the book. It may not be recorded as borrowed."
+                );
+            }
+
         } else {
-            System.out.println("\nCannot return book. Invalid borrower/book ID.");
+            System.out.println("\nNo matching borrowed book record found.");
         }
+
+    } else {
+        System.out.println("\nCannot return book. Invalid borrower/book ID.");
     }
+}
     
+private LocalDate getDueDate(int borrowerId, int bookId) {
+    String query = "SELECT due_date FROM borrowed_books WHERE borrower_id = ? AND book_id = ?";
+
+    try (Connection connection = DBHelper.getConnection();
+         PreparedStatement statement = connection.prepareStatement(query)) {
+
+        statement.setInt(1, borrowerId);
+        statement.setInt(2, bookId);
+
+        ResultSet resultSet = statement.executeQuery();
+
+        if (resultSet.next()) {
+            return resultSet.getDate("due_date").toLocalDate();
+        }
+
+    } catch (SQLException e) {
+        System.out.println("Error fetching due date: " + e.getMessage());
+    }
+
+    return null;
+}
   //method to update quantity in db
     private void updateBookQuantity(Book book) {
         String query = "UPDATE books SET quantity = ? WHERE id = ?";
